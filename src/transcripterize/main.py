@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Transcripterize - A professional tool for video transcription and subtitle generation
 """
@@ -9,6 +8,7 @@ import sys
 import subprocess
 import json
 import re
+import time
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
@@ -18,6 +18,8 @@ try:
     from rich.progress import Progress, TaskID, SpinnerColumn, TextColumn, BarColumn, TimeRemainingColumn
     from rich.panel import Panel
     from rich.text import Text
+    from rich.live import Live
+    from rich.table import Table
     from rich import print as rprint
 except ImportError:
     print("Error: 'rich' library not found. Please install it with: pip install rich")
@@ -36,7 +38,7 @@ class SubtitleProcessor:
         
     def check_dependencies(self) -> bool:
         """Check if required external tools are available"""
-        dependencies = ['ffmpeg', 'whisperx']
+        dependencies = ['ffmpeg', 'ffprobe', 'whisperx']
         missing = []
         
         for dep in dependencies:
@@ -45,7 +47,7 @@ class SubtitleProcessor:
         
         if missing:
             self.console.print(f"[red]Error: Missing dependencies: {', '.join(missing)}[/red]")
-            if 'ffmpeg' in missing:
+            if 'ffmpeg' in missing or 'ffprobe' in missing:
                 self.console.print("[yellow]Install ffmpeg: brew install ffmpeg[/yellow]")
             if 'whisperx' in missing:
                 self.console.print("[yellow]Install whisperx: pip install whisperx[/yellow]")
@@ -60,6 +62,25 @@ class SubtitleProcessor:
             return True
         except subprocess.CalledProcessError:
             return False
+    
+    def get_media_duration(self, file_path: Path) -> Optional[float]:
+        """Get duration of media file in seconds using ffprobe"""
+        try:
+            cmd = [
+                'ffprobe', '-v', 'error',
+                '-show_entries', 'format=duration',
+                '-of', 'json',
+                str(file_path)
+            ]
+            
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode == 0:
+                data = json.loads(result.stdout)
+                duration = float(data.get('format', {}).get('duration', 0))
+                return duration if duration > 0 else None
+            return None
+        except Exception:
+            return None
     
     def discover_files(self, input_path: str, recursive: bool = False) -> List[Path]:
         """Discover video/audio files from input path"""
@@ -86,16 +107,18 @@ class SubtitleProcessor:
             cmd = [
                 'ffmpeg', '-i', str(video_path),
                 '-vn', '-acodec', 'copy', '-y',
+                '-loglevel', 'error',
                 str(output_path)
             ]
             
             result = subprocess.run(cmd, capture_output=True, text=True)
             return result.returncode == 0
+                
         except Exception as e:
             self.console.print(f"[red]Audio extraction failed: {e}[/red]")
             return False
     
-    def transcribe_audio(self, audio_path: Path, output_dir: Path, model: str = "medium") -> Optional[Path]:
+    def transcribe_audio(self, audio_path: Path, output_dir: Path, model: str) -> Optional[Path]:
         """Transcribe audio using WhisperX"""
         try:
             cmd = [
@@ -110,11 +133,9 @@ class SubtitleProcessor:
             result = subprocess.run(cmd, capture_output=True, text=True)
             
             if result.returncode == 0:
-                # Return the generated SRT file path
                 srt_path = output_dir / f"{audio_path.stem}.srt"
                 return srt_path if srt_path.exists() else None
             else:
-                self.console.print(f"[red]Transcription failed: {result.stderr}[/red]")
                 return None
                 
         except Exception as e:
@@ -244,39 +265,45 @@ class SubtitleProcessor:
             self.console.print(f"[red]Final SRT creation failed: {e}[/red]")
             return False
     
-    def process_file(self, file_path: Path, output_dir: Path, formats: List[str], model: str, progress: Progress, task: TaskID) -> dict:
+    def process_file(self, file_path: Path, output_dir: Path, formats: List[str], model: str, file_num: int, total_files: int) -> dict:
         """Process a single file"""
         results = {'success': False, 'outputs': [], 'errors': []}
+        start_time = time.time()
         
         try:
             base_name = file_path.stem
             temp_audio = output_dir / f"{base_name}_temp.aac"
             
-            # Update progress
-            progress.update(task, description=f"[cyan]Extracting audio: {file_path.name}[/cyan]")
+            # Determine if it's video or audio
+            is_video = file_path.suffix.lower() in self.SUPPORTED_VIDEO_FORMATS
             
             # Step 1: Extract audio (if it's a video file)
-            if file_path.suffix.lower() in self.SUPPORTED_VIDEO_FORMATS:
+            if is_video:
+                self.console.print(f"  🎬 Extracting audio...")
+                
                 if not self.extract_audio(file_path, temp_audio):
                     results['errors'].append("Audio extraction failed")
+                    self.console.print(f"  ❌ Failed: Audio extraction")
                     return results
                 audio_file = temp_audio
             else:
                 audio_file = file_path  # Already an audio file
             
             # Step 2: Transcribe
-            progress.update(task, description=f"[cyan]Transcribing: {file_path.name}[/cyan]")
+            self.console.print(f"  🎤 Transcribing...")
+            
             raw_srt = self.transcribe_audio(audio_file, output_dir, model)
             
             if not raw_srt:
                 results['errors'].append("Transcription failed")
+                self.console.print(f"  ❌ Failed: Transcription")
                 # Clean up temp audio file if we created it
                 if temp_audio.exists():
                     temp_audio.unlink()
                 return results
             
             # Step 3: Generate requested formats
-            progress.update(task, description=f"[cyan]Generating formats: {file_path.name}[/cyan]")
+            self.console.print(f"  📝 Generating output formats...")
             
             for fmt in formats:
                 if fmt == 'srt':
@@ -306,11 +333,18 @@ class SubtitleProcessor:
                 raw_srt.unlink()  # Remove raw SRT if not requested
             
             results['success'] = len(results['outputs']) > 0
-            progress.update(task, description=f"[green]Completed: {file_path.name}[/green]")
+            
+            # Calculate elapsed time
+            elapsed = time.time() - start_time
+            minutes = int(elapsed // 60)
+            seconds = int(elapsed % 60)
+            time_str = f"{minutes}m {seconds}s" if minutes > 0 else f"{seconds}s"
+            
+            self.console.print(f"  ✅ Completed in {time_str}")
             
         except Exception as e:
             results['errors'].append(f"Unexpected error: {str(e)}")
-            progress.update(task, description=f"[red]Failed: {file_path.name}[/red]")
+            self.console.print(f"  ❌ Failed: {str(e)}")
         
         return results
     
@@ -343,45 +377,35 @@ class SubtitleProcessor:
         
         # Display processing plan
         self.console.print(Panel.fit(
-            f"[bold cyan]Subtitle Processor[/bold cyan]\n\n"
+            f"[bold cyan]Transcripterize[/bold cyan]\n\n"
             f"Files to process: {len(files)}\n"
             f"Output formats: {', '.join(formats)}\n"
             f"Model: {args.model}\n"
             f"Output directory: {output_dir}"
         ))
         
-        # Process files with progress bar
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-            TimeRemainingColumn(),
-            console=self.console
-        ) as progress:
+        successful = 0
+        failed = 0
+        all_outputs = []
+        
+        # Process files and display status
+        for idx, file_path in enumerate(files, 1):
+            # Show current file status
+            if idx > 1:
+                self.console.print()  # Blank line between files
             
-            overall_task = progress.add_task("[cyan]Processing files...", total=len(files))
+            self.console.print(f"[cyan]File {idx}/{len(files)}: {file_path.name}[/cyan]")
             
-            successful = 0
-            failed = 0
-            all_outputs = []
+            result = self.process_file(file_path, output_dir, formats, args.model, idx, len(files))
             
-            for file_path in files:
-                file_task = progress.add_task(f"[cyan]{file_path.name}[/cyan]", total=1)
-                
-                result = self.process_file(file_path, output_dir, formats, args.model, progress, file_task)
-                
-                if result['success']:
-                    successful += 1
-                    all_outputs.extend(result['outputs'])
-                else:
-                    failed += 1
-                    if args.verbose:
-                        for error in result['errors']:
-                            self.console.print(f"[red]  Error in {file_path.name}: {error}[/red]")
-                
-                progress.update(file_task, completed=1)
-                progress.update(overall_task, advance=1)
+            if result['success']:
+                successful += 1
+                all_outputs.extend(result['outputs'])
+            else:
+                failed += 1
+                if args.verbose:
+                    for error in result['errors']:
+                        self.console.print(f"  [red]Error: {error}[/red]")
         
         # Final summary
         self.console.print(Panel.fit(
