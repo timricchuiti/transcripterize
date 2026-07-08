@@ -1,6 +1,6 @@
 # Transcripterize
 
-A professional CLI tool for video transcription and subtitle generation using WhisperX.
+A professional CLI tool for video transcription and subtitle generation. Runs on **mlx-whisper** (Apple Silicon GPU — fast, default) or **WhisperX** (CPU on Mac; adds word-level alignment + speaker diarization).
 
 ## Features
 
@@ -13,18 +13,19 @@ A professional CLI tool for video transcription and subtitle generation using Wh
 ## Installation
 
 ### Requirements
-- Python 3.8+
 - ffmpeg: `brew install ffmpeg`
-- whisperx: `pip install whisperx`
+- At least one transcription engine:
+  - **mlx-whisper** (default; runs on the Apple Silicon GPU):
+    `pipx install mlx-whisper --python python3.12`
+  - **whisperx** (alternative; CPU on Mac; word-align + diarization):
+    `pipx install whisperx --python python3.12`
+    ⚠️ whisperx supports **Python 3.10–3.13 only — never 3.14**. Pin it to 3.12 or 3.13.
 
-### Install with pipx (recommended)
-```bash
-pipx install git+https://github.com/timricchuiti/transcripterize.git
-```
+The transcripterize wrapper itself is just `rich` + stdlib (any Python 3.8+); it calls the
+engines as separate CLIs, so each engine can live in its own pinned-Python pipx venv.
 
 ### Install from source
 ```bash
-git clone https://github.com/timricchuiti/transcripterize.git
 cd transcripterize
 pipx install .
 ```
@@ -46,9 +47,11 @@ Multiple output formats:
 transcripterize video.mp4 -f srt,txt,final -o ~/Desktop
 ```
 
-Use different model size:
+Choose the engine / model:
 ```bash
-transcripterize video.mp4 -m large -v
+transcripterize video.mp4               # default: mlx-whisper, large-v3, on the GPU
+transcripterize video.mp4 -m medium     # smaller/faster model
+transcripterize video.mp4 -e whisperx   # use whisperx instead (CPU; diarization/word-align)
 ```
 
 ## Options
@@ -61,14 +64,15 @@ optional arguments:
   -h, --help            show this help message and exit
   -f, --format FORMAT   Output format(s): srt, txt, final (comma-separated, default: final)
   -o, --output-dir DIR  Output directory (default: current directory)
-  -m, --model MODEL     WhisperX model size: tiny, base, small, medium, large (default: medium)
+  -m, --model MODEL     Model size: tiny, base, small, medium, large (default: large = large-v3 on mlx)
+  -e, --engine ENGINE   Transcription engine: mlx (default, Apple Silicon GPU) or whisperx (CPU)
   -r, --recursive       Process directories recursively
   -v, --verbose         Show detailed output and errors
 ```
 
 ## Output Formats
 
-- **srt**: Raw subtitle file from WhisperX with default timing
+- **srt**: Raw subtitle file from the transcription engine with default timing
 - **txt**: Plain text formatted in paragraphs
 - **final**: Enhanced SRT with sentence-length timing chunks (ideal for precise subtitle work)
 
