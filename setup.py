@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="transcripterize",
-    version="1.0.1",
+    version="1.1.0",
     description="Professional tool for video transcription and subtitle generation",
     author="Tim Ricchuiti",
     python_requires=">=3.8",

@@ -62,19 +62,25 @@ positional arguments:
 
 optional arguments:
   -h, --help            show this help message and exit
-  -f, --format FORMAT   Output format(s): srt, txt, final (comma-separated, default: final)
+  -f, --format FORMAT   Output format(s): final, srt, txt (comma-separated, default: final)
   -o, --output-dir DIR  Output directory (default: current directory)
+  -n, --output-name NAME  Output name: a stem (`-n lecture01` -> lecture01.srt) or, with a
+                        single format, an exact filename. Single-file input only.
   -m, --model MODEL     Model size: tiny, base, small, medium, large (default: large = large-v3 on mlx)
   -e, --engine ENGINE   Transcription engine: mlx (default, Apple Silicon GPU) or whisperx (CPU)
   -r, --recursive       Process directories recursively
   -v, --verbose         Show detailed output and errors
 ```
 
-## Output Formats
+## Output Formats & Naming (v1.1)
 
-- **srt**: Raw subtitle file from the transcription engine with default timing
-- **txt**: Plain text formatted in paragraphs
-- **final**: Enhanced SRT with sentence-length timing chunks (ideal for precise subtitle work)
+The old `_final` suffix is gone — the polished SRT gets the clean name:
+
+- **final** → `<stem>.srt` — enhanced SRT with sentence-length timing chunks (the default)
+- **srt** → `<stem>.raw.srt` — raw engine output, explicitly marked
+- **txt** → `<stem>.txt` — plain text in paragraphs
+
+Use `-n` to rename: `transcripterize video.mp4 -n lecture01` → `lecture01.srt`.
 
 ## License
 
