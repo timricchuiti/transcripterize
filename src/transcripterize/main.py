@@ -119,12 +119,26 @@ def detect_hallucination_loop(srt_path: Path) -> Optional[str]:
             raw_lines = iter_srt_text_lines(f)
     except OSError:
         return None
-    lines = []
+    lines = []          # substantive lines (>= 12 chars) — the original heuristic
+    all_lines = []      # every non-empty line, incl. short interjections
     for s in raw_lines:
         norm = re.sub(r'[^a-z0-9 ]', '', s.lower())
         norm = ' '.join(norm.split())
+        if not norm:
+            continue
+        all_lines.append(norm)
         if len(norm) >= 12:  # ignore short interjections ("yeah", "mhm")
             lines.append(norm)
+
+    # Short-line loop check FIRST: a hallucination loop can itself be a short
+    # interjection ("Yeah. Yeah." x1400), which the >=12-char filter would hide.
+    # Genuine speech never repeats one short line hundreds of times, so a high
+    # absolute count + dominant share of ALL lines is safe to flag.
+    if len(all_lines) >= 30:
+        top_any, top_any_n = Counter(all_lines).most_common(1)[0]
+        if top_any_n >= 50 and top_any_n / len(all_lines) >= 0.30:
+            return (f'"{top_any[:60]}" repeats {top_any_n}x '
+                    f'({top_any_n / len(all_lines):.0%} of all lines)')
 
     if len(lines) < 30:
         return None  # too little text to judge reliably
